@@ -3,39 +3,50 @@ import asyncio
 import threading
 from flask import Flask
 from dotenv import load_dotenv
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
-from utils import check_ban # Aapki utils.py use ho rahi hai
-
-# Flask server for Render/Uptime
-app = Flask(__name__)
+from utils import check_ban
 
 load_dotenv()
-# .env mein TELEGRAM_TOKEN daalna mat bhulna
 TOKEN = os.getenv("TELEGRAM_TOKEN") 
 
+if not TOKEN:
+    raise ValueError("❌ Error: TELEGRAM_TOKEN missing in .env file!")
+
+# In-memory store (Production ke liye isme SQlite/MongoDB use karna sahi rahega)
 user_languages = {}
-nomBot = "None"
+nomBot = "FreeFire Guard"
+
+# Flask setup for Uptime monitoring
+app = Flask(__name__)
 
 @app.route('/')
 def home():
-    global nomBot
-    return f"Telegram Bot {nomBot} is working"
+    return f"Telegram Bot {nomBot} is running flawlessly!"
 
 def run_flask():
-    app.run(host='0.0.0.0', port=10000)
+    # Waitress ya Gunicorn standard hai, par dev/simple uptime ke liye werkzeug alternative:
+    app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 10000)))
 
-# Flask ko alag thread mein chalana[cite: 2]
+# Flask ko background thread mein start karna
 threading.Thread(target=run_flask, daemon=True).start()
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message: return
     user = update.effective_user
     lang = user_languages.get(user.id, "en")
-    msg = "Welcome! Use `/ID <UID>` to check status." if lang == "en" else "Bienvenue ! Utilisez `/ID <UID>` pour vérifier le statut."
+    
+    msg = (
+        "Welcome! Use `/ID <UID>` to check status." 
+        if lang == "en" else 
+        "Bienvenue ! Utilisez `/ID <UID>` pour vérifier le statut."
+    )
     await update.message.reply_text(msg, parse_mode='Markdown')
 
 async def change_language(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message: return
     user = update.effective_user
+    
     if not context.args:
         await update.message.reply_text("❌ Use: `/lang en` or `/lang fr`")
         return
@@ -50,6 +61,7 @@ async def change_language(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(message)
 
 async def check_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message: return
     user = update.effective_user
     lang = user_languages.get(user.id, "en")
     
@@ -61,26 +73,26 @@ async def check_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = context.args[0]
 
     if not user_id.isdigit():
-        msg = "❌ **Invalid UID!**" if lang == "en" else "❌ **UID invalide !**"
+        msg = "❌ **Invalid UID!** (Numbers only)" if lang == "en" else "❌ **UID invalide !** (Chiffres uniquement)"
         await update.message.reply_text(msg)
         return
 
-    # Typing action simulate karna[cite: 2]
+    # Simulate typing action safely
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
 
     try:
         ban_status = await check_ban(user_id)
     except Exception as e:
-        await update.message.reply_text(f"⚠️ Error: {str(e)}")
+        await update.message.reply_text(f"⚠️ API Error: {str(e)}")
         return
 
-    if ban_status is None:
-        msg = "❌ Could not get information." if lang == "en" else "❌ Impossible d'obtenir les informations."
+    if not ban_status:
+        msg = "❌ Could not get information or UID doesn't exist." if lang == "en" else "❌ Impossible d'obtenir les informations."
         await update.message.reply_text(msg)
         return
 
     is_banned = int(ban_status.get("is_banned", 0))
-    nickname = ban_status.get("nickname", "NA")
+    nickname = ban_status.get("nickname", "Unknown")
     region = ban_status.get("region", "N/A")
     period = ban_status.get("period", "N/A")
 
@@ -108,21 +120,24 @@ async def check_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         photo_path = "assets/notbanned.gif"
 
-    # Telegram mein GIF bhejne ke liye[cite: 2]
+    # Send GIF locally with safe exception handling
     try:
-        with open(photo_path, 'rb') as photo:
-            await update.message.reply_animation(animation=photo, caption=details, parse_mode='Markdown')
-    except:
+        if os.path.exists(photo_path):
+            with open(photo_path, 'rb') as photo:
+                await update.message.reply_animation(animation=photo, caption=details, parse_mode='Markdown')
+        else:
+            await update.message.reply_text(details, parse_mode='Markdown')
+    except Exception as e:
+        print(f"Failed to send GIF: {e}")
         await update.message.reply_text(details, parse_mode='Markdown')
 
 if __name__ == '__main__':
     application = ApplicationBuilder().token(TOKEN).build()
     
-    # Commands set karna[cite: 2]
     application.add_handler(CommandHandler('start', start))
     application.add_handler(CommandHandler('lang', change_language))
     application.add_handler(CommandHandler('ID', check_id))
     
-    nomBot = "FreeFire Guard"
-    print("Telegram Bot is running...")
+    print("🚀 Telegram Bot is running safely...")
     application.run_polling()
+    
