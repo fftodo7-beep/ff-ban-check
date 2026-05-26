@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 from utils import check_ban
+from waitress import serve  # Production standard ke liye integration
 
 load_dotenv()
 TOKEN = os.getenv("TELEGRAM_TOKEN") 
@@ -25,8 +26,9 @@ def home():
     return f"Telegram Bot {nomBot} is running flawlessly!"
 
 def run_flask():
-    # Waitress ya Gunicorn standard hai, par dev/simple uptime ke liye werkzeug alternative:
-    app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 10000)))
+    # Render ke live port binding aur production WSGI server ke liye waitress use kiya hai
+    port = int(os.environ.get("PORT", 10000))
+    serve(app, host='0.0.0.0', port=port)
 
 # Flask ko background thread mein start karna
 threading.Thread(target=run_flask, daemon=True).start()
@@ -138,6 +140,6 @@ if __name__ == '__main__':
     application.add_handler(CommandHandler('lang', change_language))
     application.add_handler(CommandHandler('ID', check_id))
     
-    print("🚀 Telegram Bot is running safely...")
+    print("🚀 Telegram Bot is running safely with Production Server...")
     application.run_polling()
     
